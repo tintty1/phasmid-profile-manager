@@ -113,7 +113,9 @@ What protects a session:
   unpacked with tarfile's `data` filter, which refuses absolute paths, `..`,
   device files and links leaving the archive. phasmid-profile-gen, a pinned
   PyPI dependency, downloads its DB-IP database and checks it against the
-  SHA-256 pinned in the package.
+  SHA-256 pinned in the package. When DB-IP no longer serves that build, the
+  newest one is used instead: it comes over verified TLS, but there is no pinned
+  hash to check it against.
 - **Every launch and every proxy check** asks a plain-text IP echo service,
   through the profile's proxy, for the exit address: `api.ipify.org`, then
   `checkip.amazonaws.com`, then `icanhazip.com`, over verified TLS. Without a

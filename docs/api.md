@@ -537,7 +537,8 @@ The install:
 3. downloads the source tree at the tag from GitHub into
    `<data dir>/phasmid/<tag>/source`;
 4. has phasmid-profile-gen download the DB-IP City Lite build it pins (about 60 MB,
-   127 MB unpacked) into `$XDG_CACHE_HOME/phasmid/geoip`;
+   127 MB unpacked) into `$XDG_CACHE_HOME/phasmid/geoip`, or, when DB-IP no longer
+   serves that build, downloads the newest one into `instead-of-<pinned build>/` there;
 5. writes `<data dir>/phasmid/current` last, so an interrupted install leaves the
    previous one in use.
 

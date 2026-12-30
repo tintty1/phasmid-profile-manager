@@ -53,6 +53,8 @@ app, with **Retry download** if something fails. The install:
   (which carries proxy credentials Chrome cannot send);
 - has phasmid-profile-gen, which generates every profile's machine, download
   the DB-IP City Lite database it places exit addresses with, about 60 MB.
+  DB-IP deletes each monthly build after two months; when the one
+  phasmid-profile-gen pins is gone, the newest one is downloaded instead.
 
 The browser and source go into `phasmid/<tag>/` in the data folder; the database
 goes into phasmid-profile-gen's cache, `$XDG_CACHE_HOME/phasmid/geoip` (by default

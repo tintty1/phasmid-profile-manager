@@ -1,10 +1,13 @@
 """Installing a Phasmid release, offline: GitHub is an httpx MockTransport."""
 
+import gzip
 import hashlib
 import io
 import tarfile
 import textwrap
 import time
+import urllib.error
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -13,7 +16,7 @@ import zstandard
 from phasmid_profile_gen import geoip
 
 from phasmid_profile_manager.config import get_settings
-from phasmid_profile_manager.core import browser_install
+from phasmid_profile_manager.core import browser_install, genprofile_driver
 from phasmid_profile_manager.core.browser_install import GenprofileError, Installation
 from phasmid_profile_manager.core.browser_session import BrowserLaunchError
 
@@ -395,6 +398,90 @@ def test_a_refusal_is_raised_in_genprofiles_words():
 def test_a_crash_reports_the_end_of_stderr():
     with pytest.raises(GenprofileError, match="something broke"):
         browser_install.run_genprofile("generate", {"mode": "crash"})
+
+
+# -- when DB-IP no longer serves the pinned database ---------------------------
+
+
+@pytest.fixture
+def db_ip(monkeypatch):
+    """DB-IP's download server: ``served`` maps a URL to its archive, the rest is 404."""
+    served: dict[str, bytes] = {}
+    asked: list[str] = []
+
+    def download(url, dest):
+        asked.append(url)
+        if url not in served:
+            error = urllib.error.HTTPError(url, 404, "Not Found", None, None)
+            raise geoip.GeoipError(f"cannot download {url}") from error
+        dest.write_bytes(served[url])
+
+    class Opened:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(geoip, "_download", download)
+    monkeypatch.setattr(geoip, "_open", lambda path: Opened())
+    served_builds = genprofile_driver._served_builds
+    monkeypatch.setattr(
+        genprofile_driver,
+        "_served_builds",
+        lambda today: served_builds(datetime(2027, 1, 1, tzinfo=UTC)),
+    )
+    return served, asked
+
+
+def build_url(build: str) -> str:
+    return geoip.pin().url.replace(geoip.pin().build, build)
+
+
+def test_the_newest_served_database_replaces_a_deleted_pinned_one(db_ip):
+    served, asked = db_ip
+    served[build_url("2026-12")] = gzip.compress(b"december")
+    fallback = browser_install.fallback_mmdb()
+    assert not browser_install.geoip_ready()
+
+    answer = genprofile_driver._geoip({"fallback": str(fallback)})
+
+    # January's build is not out yet on the 1st, so December's is taken.
+    assert asked == [geoip.pin().url, build_url("2027-01"), build_url("2026-12")]
+    assert answer == {"path": str(fallback)}
+    assert fallback.read_bytes() == b"december"
+    assert list(fallback.parent.iterdir()) == [fallback]
+    assert browser_install.geoip_ready()
+
+
+def test_the_pin_error_is_reported_when_db_ip_serves_nothing(db_ip):
+    fallback = browser_install.fallback_mmdb()
+    with pytest.raises(geoip.GeoipError, match=geoip.pin().build):
+        genprofile_driver._geoip({"fallback": str(fallback)})
+    assert not browser_install.geoip_ready()
+
+
+def test_a_download_that_fails_otherwise_does_not_switch_databases(db_ip, monkeypatch):
+    def offline(url, dest):
+        raise geoip.GeoipError("offline") from OSError("no route to host")
+
+    monkeypatch.setattr(geoip, "_download", offline)
+    with pytest.raises(geoip.GeoipError, match="offline"):
+        genprofile_driver._geoip({"fallback": str(browser_install.fallback_mmdb())})
+    assert not browser_install.fallback_mmdb().exists()
+
+
+def test_the_fallback_is_handed_to_the_generator_only_when_it_is_needed(tmp_path, monkeypatch):
+    fallback = browser_install.fallback_mmdb()
+    assert geoip.ENV_MMDB not in browser_install._genprofile_env()
+
+    fallback.parent.mkdir(parents=True)
+    fallback.write_bytes(b"mmdb")
+    assert browser_install._genprofile_env()[geoip.ENV_MMDB] == str(fallback)
+
+    monkeypatch.setenv(geoip.ENV_MMDB, "/mine.mmdb")
+    assert browser_install._genprofile_env()[geoip.ENV_MMDB] == "/mine.mmdb"
+
+    monkeypatch.delenv(geoip.ENV_MMDB)
+    write_geoip(tmp_path)
+    assert geoip.ENV_MMDB not in browser_install._genprofile_env()
 
 
 # -- pinned releases and updates on start --------------------------------------

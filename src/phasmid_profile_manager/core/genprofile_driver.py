@@ -13,7 +13,9 @@ Commands, each printing one JSON object on stdout:
 - ``locate`` {ip, seed} -> {"location": {...}}
 - ``gpus`` {} -> {"gpus": [{os, gpu, renderer, weight}, ...]}: ``weight`` is how
   many captures have the GPU, so how often a draw with no GPU picks it
-- ``geoip`` {} -> {"path": "<mmdb>"}: download the pinned DB-IP build if missing
+- ``geoip`` {fallback} -> {"path": "<mmdb>"}: download the pinned DB-IP build if
+  missing. DB-IP deletes a build after two months; when the pinned one is gone,
+  the newest one it still serves is saved at the path ``fallback`` instead
 
 A failure prints {"error": "..."} and exits 2. Anything else on stderr is a bug.
 """
@@ -21,9 +23,14 @@ A failure prints {"error": "..."} and exits 2. Anything else on stderr is a bug.
 from __future__ import annotations
 
 import contextlib
+import gzip
 import io
 import json
+import shutil
 import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 
@@ -70,10 +77,47 @@ def _gpus(_: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _geoip(_: dict[str, Any]) -> dict[str, Any]:
+def _is_gone(error: Exception) -> bool:
+    """Whether a download failed because the server no longer has the file."""
+    return getattr(error.__cause__, "code", None) == 404
+
+
+def _served_builds(today: datetime) -> list[str]:
+    """The months DB-IP should be serving, newest first: this one and the last."""
+    year, month = today.year, today.month
+    previous = (year - 1, 12) if month == 1 else (year, month - 1)
+    return [f"{y}-{m:02}" for y, m in ((year, month), previous)]
+
+
+def _geoip(args: dict[str, Any]) -> dict[str, Any]:
     from phasmid_profile_gen import geoip
 
-    return {"path": str(geoip.fetch())}
+    try:
+        return {"path": str(geoip.fetch())}
+    except geoip.GeoipError as exc:
+        if not _is_gone(exc):
+            raise
+        pinned_gone = exc
+
+    pin = geoip.pin()
+    dest = Path(args["fallback"])
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".download-") as tmp:
+        archive, mmdb = Path(tmp) / "archive.mmdb.gz", Path(tmp) / "unpacked.mmdb"
+        for build in _served_builds(datetime.now(UTC)):
+            try:
+                geoip._download(pin.url.replace(pin.build, build), archive)
+            except geoip.GeoipError as exc:
+                if not _is_gone(exc):
+                    raise
+                continue  # early in a month its build may not be out yet
+            with gzip.open(archive, "rb") as src, mmdb.open("wb") as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+            # No published hash to check: this only refuses a file that is not the database.
+            geoip._open(mmdb).close()
+            mmdb.replace(dest)
+            return {"path": str(dest)}
+    raise pinned_gone
 
 
 COMMANDS = {"generate": _generate, "locate": _locate, "gpus": _gpus, "geoip": _geoip}

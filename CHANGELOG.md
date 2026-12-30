@@ -34,6 +34,9 @@ Phasmid (Chromium), driven over CDP.
   how to pin.
 
 ### Fixed
+- *Install browser* failed with a 404 once DB-IP deleted the location database
+  phasmid-profile-gen pins (it keeps two months of builds). The manager now
+  downloads the newest build DB-IP still serves instead, and keeps using it.
 - *Check for updates* (App updates) said to check the connection when the
   repository had no release yet; it now reports the app as up to date.
 - *Copy CDP URL* in the browser viewer's toolbar, beside the one in a profile's
